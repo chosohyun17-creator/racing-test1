@@ -1,0 +1,834 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+    <meta name="description" content="WASD와 드리프트, 부스터로 즐기는 웹 기반 1인칭 3D 카트라이더 레이싱 게임">
+    <meta property="og:title" content="카트라이더 3D - 1인칭 레이싱">
+    <meta property="og:description" content="브라우저에서 바로 즐기는 1인칭 3D 카트 레이싱! 드리프트로 부스터를 충전하고 트랙을 완주하세요.">
+    <meta property="og:type" content="website">
+    <title>카트라이더 3D (1인칭 레이싱)</title>
+    <!-- 인라인 SVG 파비콘 (별도 이미지 파일 불필요) -->
+    <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90'>🏎️</text></svg>">
+    <script src="https://cdn.tailwindcss.com"></script>
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+    <link href="https://fonts.googleapis.com/css2?family=Black+Han+Sans&family=Pretendard:wght@600;800&display=swap" rel="stylesheet">
+    <style>
+        body {
+            font-family: 'Pretendard', sans-serif;
+            overflow: hidden;
+            touch-action: none;
+            user-select: none;
+            margin: 0;
+            padding: 0;
+        }
+        .game-title {
+            font-family: 'Black Han Sans', sans-serif;
+        }
+        #canvasContainer canvas {
+            display: block;
+            width: 100%;
+            height: 100%;
+        }
+        .arcade-btn {
+            background: linear-gradient(180deg, #3b82f6 0%, #1d4ed8 100%);
+            border-bottom: 4px solid #1e3a8a;
+            transition: all 0.1s ease;
+        }
+        .arcade-btn:active {
+            transform: translateY(2px);
+            border-bottom-width: 2px;
+        }
+        .boost-glow {
+            box-shadow: 0 0 20px rgba(239, 68, 68, 0.9), 0 0 40px rgba(249, 115, 22, 0.7);
+        }
+        /* 부스터 사용 시 화면 테두리 속도감 이펙트 */
+        .speed-lines {
+            box-shadow: inset 0 0 80px rgba(56, 189, 248, 0.65);
+            transition: box-shadow 0.2s ease;
+        }
+    </style>
+</head>
+<body class="bg-slate-900 text-white h-screen w-screen flex flex-col justify-between relative">
+
+    <!-- 부스터 속도감 오버레이 효과 -->
+    <div id="speedOverlay" class="fixed inset-0 pointer-events-none z-10"></div>
+
+    <!-- 상단 HUD (계기판 & 미니맵 & 랩 타임) -->
+    <div class="absolute top-0 left-0 w-full p-3 sm:p-4 flex justify-between items-start pointer-events-none z-20">
+        <!-- 좌측: 랩 정보 및 타이머 -->
+        <div class="bg-slate-900/80 backdrop-blur-md border border-slate-700/80 rounded-2xl p-3 sm:p-4 shadow-xl">
+            <div class="flex items-center gap-3 mb-1">
+                <span class="px-2.5 py-0.5 bg-blue-600 text-xs font-extrabold rounded-md tracking-wider">LAP</span>
+                <span id="lapDisplay" class="text-xl sm:text-2xl font-extrabold text-yellow-400">1 / 3</span>
+            </div>
+            <div class="text-xs text-slate-400">현재 기록</div>
+            <div id="timeDisplay" class="font-mono text-lg sm:text-xl font-bold text-white">00:00.00</div>
+            <div id="bestTimeDisplay" class="text-xs text-emerald-400 mt-1 hidden">최고: --:--.--</div>
+        </div>
+
+        <!-- 중앙: 미니맵 레이더 -->
+        <div class="hidden sm:flex flex-col items-center bg-slate-900/75 backdrop-blur-md border border-slate-700/80 rounded-2xl p-2 shadow-xl">
+            <canvas id="minimapCanvas" width="130" height="110" class="rounded-lg"></canvas>
+            <span class="text-[10px] text-slate-400 font-bold mt-1">COURSE MAP</span>
+        </div>
+
+        <!-- 우측: 속도계 & 부스터 게이지 -->
+        <div class="bg-slate-900/80 backdrop-blur-md border border-slate-700/80 rounded-2xl p-3 sm:p-4 shadow-xl flex flex-col items-end min-w-[140px] sm:min-w-[180px]">
+            <div class="flex items-baseline gap-1">
+                <span id="speedDisplay" class="font-mono text-3xl sm:text-4xl font-extrabold text-cyan-400">0</span>
+                <span class="text-xs font-bold text-slate-400">km/h</span>
+            </div>
+            
+            <!-- 부스터 슬롯 (최대 2개) -->
+            <div class="flex gap-1.5 my-2">
+                <div id="boostSlot1" class="w-10 h-6 rounded bg-slate-800 border border-slate-600 flex items-center justify-center text-[10px] font-bold text-slate-500 transition-all">N2O</div>
+                <div id="boostSlot2" class="w-10 h-6 rounded bg-slate-800 border border-slate-600 flex items-center justify-center text-[10px] font-bold text-slate-500 transition-all">N2O</div>
+            </div>
+
+            <!-- 드리프트 게이지 바 -->
+            <div class="w-full h-2.5 bg-slate-800 rounded-full overflow-hidden border border-slate-700">
+                <div id="driftGaugeBar" class="h-full bg-gradient-to-r from-yellow-400 to-red-500 transition-all duration-75" style="width: 0%;"></div>
+            </div>
+            <span class="text-[10px] text-slate-400 mt-1">드리프트 게이지 (Shift)</span>
+        </div>
+    </div>
+
+    <!-- 3D 캔버스 영역 -->
+    <div id="canvasContainer" class="w-full h-full relative"></div>
+
+    <!-- 1인칭 카트 운전석 (콕핏/핸들 UI) -->
+    <div class="fixed bottom-0 left-1/2 -translate-x-1/2 pointer-events-none z-10 flex flex-col items-center">
+        <!-- 스티어링 휠 (A/D 조작에 따라 회전) -->
+        <div id="steeringWheel" class="w-44 h-44 sm:w-56 sm:h-56 transition-transform duration-75 ease-out translate-y-12 sm:translate-y-14">
+            <svg viewBox="0 0 200 200" class="w-full h-full drop-shadow-2xl">
+                <!-- 핸들 외곽 링 -->
+                <circle cx="100" cy="100" r="82" fill="none" stroke="#1e293b" stroke-width="20"/>
+                <circle cx="100" cy="100" r="82" fill="none" stroke="#3b82f6" stroke-width="6" stroke-dasharray="140 380" stroke-dashoffset="-190"/>
+                <!-- 상단 중앙 정렬 마커 (노란색 띠) -->
+                <rect x="95" y="9" width="10" height="18" rx="3" fill="#facc15"/>
+                <!-- 핸들 스포크 (T자형 지지대) -->
+                <path d="M 22 100 L 178 100" stroke="#0f172a" stroke-width="22" stroke-linecap="round"/>
+                <path d="M 100 100 L 100 178" stroke="#0f172a" stroke-width="22" stroke-linecap="round"/>
+                <!-- 중앙 혼(경적) 패드 -->
+                <circle cx="100" cy="100" r="30" fill="#1e293b" stroke="#3b82f6" stroke-width="4"/>
+                <text x="100" y="105" text-anchor="middle" fill="#60a5fa" font-size="14" font-weight="900" font-family="sans-serif">KART</text>
+            </svg>
+        </div>
+    </div>
+
+    <!-- 시작 / 결과 오버레이 모달 -->
+    <div id="overlayModal" class="absolute inset-0 bg-slate-950/85 backdrop-blur-sm flex items-center justify-center z-30 p-4">
+        <div class="bg-slate-900 border-2 border-blue-500/50 rounded-3xl p-6 sm:p-8 max-w-md w-full text-center shadow-2xl">
+            <div class="inline-block px-3 py-1 rounded-full bg-blue-500/20 text-blue-400 text-xs font-bold mb-2">
+                1ST PERSON 3D RACING
+            </div>
+            <h1 id="modalTitle" class="game-title text-4xl sm:text-5xl text-transparent bg-clip-text bg-gradient-to-r from-blue-400 via-cyan-300 to-yellow-300 mb-3 tracking-wide">
+                카트라이더 1인칭
+            </h1>
+            <p id="modalDesc" class="text-slate-300 text-sm mb-6 leading-relaxed">
+                생생한 1인칭 운전석 시점으로 질주하세요!<br>
+                트랙 양옆에 가드레일이 설치되어 이탈하지 않습니다.
+            </p>
+
+            <!-- 조작법 안내 -->
+            <div id="controlsGuide" class="bg-slate-800/80 rounded-2xl p-4 mb-6 text-left text-xs sm:text-sm space-y-2 border border-slate-700">
+                <div class="flex justify-between items-center">
+                    <span class="text-slate-400">가속 / 브레이크</span>
+                    <span class="font-mono font-bold bg-slate-700 px-2 py-0.5 rounded text-cyan-300">W / S</span>
+                </div>
+                <div class="flex justify-between items-center">
+                    <span class="text-slate-400">좌 / 우 핸들 조작</span>
+                    <span class="font-mono font-bold bg-slate-700 px-2 py-0.5 rounded text-cyan-300">A / D</span>
+                </div>
+                <div class="flex justify-between items-center">
+                    <span class="text-slate-400">드리프트 (게이지 충전)</span>
+                    <span class="font-mono font-bold bg-slate-700 px-2 py-0.5 rounded text-yellow-300">Shift</span>
+                </div>
+                <div class="flex justify-between items-center">
+                    <span class="text-slate-400">부스터 사용</span>
+                    <span class="font-mono font-bold bg-slate-700 px-2 py-0.5 rounded text-red-400">Space / Ctrl</span>
+                </div>
+            </div>
+
+            <!-- 결과 기록 (완주 시 표시) -->
+            <div id="resultBox" class="hidden bg-slate-800 rounded-2xl p-4 mb-6 border border-yellow-500/30">
+                <div class="text-xs text-slate-400 mb-1">최종 완주 기록</div>
+                <div id="finalTimeText" class="font-mono text-3xl font-extrabold text-yellow-400">00:45.12</div>
+            </div>
+
+            <button id="startBtn" class="arcade-btn w-full py-3.5 rounded-2xl font-extrabold text-lg text-white shadow-lg shadow-blue-600/30 cursor-pointer">
+                1인칭 레이스 시작!
+            </button>
+        </div>
+    </div>
+
+    <!-- 하단 컨트롤 바 (모바일 터치 & 방향 정렬 버튼) -->
+    <div class="absolute bottom-4 left-0 w-full px-4 flex justify-between items-end pointer-events-none z-20">
+        <!-- 좌측 조향 패드 -->
+        <div class="flex gap-2 pointer-events-auto sm:opacity-60 hover:opacity-100 transition-opacity">
+            <button id="btnLeft" class="w-12 h-12 rounded-xl bg-slate-800/90 border border-slate-600 flex items-center justify-center font-bold text-lg active:bg-blue-600">A</button>
+            <button id="btnRight" class="w-12 h-12 rounded-xl bg-slate-800/90 border border-slate-600 flex items-center justify-center font-bold text-lg active:bg-blue-600">D</button>
+        </div>
+
+        <!-- 중앙 정렬 버튼 -->
+        <button id="resetPosBtn" class="pointer-events-auto px-3 py-1.5 rounded-xl bg-slate-800/80 hover:bg-slate-700 border border-slate-600 text-[11px] font-bold text-slate-300 shadow-lg mb-1">
+            방향 정렬 (R)
+        </button>
+
+        <!-- 우측 액션 패드 -->
+        <div class="flex gap-2 pointer-events-auto sm:opacity-60 hover:opacity-100 transition-opacity">
+            <button id="btnDrift" class="px-3 h-12 rounded-xl bg-yellow-600/90 border border-yellow-400 flex items-center justify-center font-bold text-xs active:bg-yellow-500">드리프트</button>
+            <button id="btnBoost" class="px-3 h-12 rounded-xl bg-red-600/90 border border-red-400 flex items-center justify-center font-bold text-xs active:bg-red-500">부스터</button>
+            <button id="btnGas" class="w-12 h-12 rounded-xl bg-blue-600/90 border border-blue-400 flex items-center justify-center font-bold text-lg active:bg-blue-500">W</button>
+        </div>
+    </div>
+
+    <script>
+        // UI 요소 참조
+        const container = document.getElementById('canvasContainer');
+        const minimapCanvas = document.getElementById('minimapCanvas');
+        const miniCtx = minimapCanvas.getContext('2d');
+        const steeringWheel = document.getElementById('steeringWheel');
+        const speedOverlay = document.getElementById('speedOverlay');
+
+        const lapDisplay = document.getElementById('lapDisplay');
+        const timeDisplay = document.getElementById('timeDisplay');
+        const bestTimeDisplay = document.getElementById('bestTimeDisplay');
+        const speedDisplay = document.getElementById('speedDisplay');
+        const driftGaugeBar = document.getElementById('driftGaugeBar');
+        const boostSlot1 = document.getElementById('boostSlot1');
+        const boostSlot2 = document.getElementById('boostSlot2');
+        const overlayModal = document.getElementById('overlayModal');
+        const modalTitle = document.getElementById('modalTitle');
+        const modalDesc = document.getElementById('modalDesc');
+        const controlsGuide = document.getElementById('controlsGuide');
+        const resultBox = document.getElementById('resultBox');
+        const finalTimeText = document.getElementById('finalTimeText');
+        const startBtn = document.getElementById('startBtn');
+        const resetPosBtn = document.getElementById('resetPosBtn');
+
+        // 효과음 시스템 (Web Audio API - 외부 오디오 파일 불필요)
+        let audioCtx = null;
+        function playSound(type) {
+            try {
+                if (!audioCtx) audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+                if (audioCtx.state === 'suspended') audioCtx.resume();
+                
+                const osc = audioCtx.createOscillator();
+                const gain = audioCtx.createGain();
+                osc.connect(gain);
+                gain.connect(audioCtx.destination);
+
+                const now = audioCtx.currentTime;
+                if (type === 'boost') {
+                    osc.type = 'sawtooth';
+                    osc.frequency.setValueAtTime(160, now);
+                    osc.frequency.exponentialRampToValueAtTime(650, now + 0.45);
+                    gain.gain.setValueAtTime(0.15, now);
+                    gain.gain.exponentialRampToValueAtTime(0.01, now + 0.55);
+                    osc.start(now);
+                    osc.stop(now + 0.55);
+                } else if (type === 'item') {
+                    osc.type = 'sine';
+                    osc.frequency.setValueAtTime(523.25, now);
+                    osc.frequency.setValueAtTime(783.99, now + 0.08);
+                    gain.gain.setValueAtTime(0.12, now);
+                    gain.gain.exponentialRampToValueAtTime(0.01, now + 0.2);
+                    osc.start(now);
+                    osc.stop(now + 0.2);
+                } else if (type === 'bump') {
+                    osc.type = 'square';
+                    osc.frequency.setValueAtTime(110, now);
+                    osc.frequency.exponentialRampToValueAtTime(55, now + 0.1);
+                    gain.gain.setValueAtTime(0.08, now);
+                    gain.gain.exponentialRampToValueAtTime(0.01, now + 0.12);
+                    osc.start(now);
+                    osc.stop(now + 0.12);
+                } else if (type === 'lap') {
+                    osc.type = 'triangle';
+                    osc.frequency.setValueAtTime(440, now);
+                    osc.frequency.setValueAtTime(554.37, now + 0.1);
+                    osc.frequency.setValueAtTime(659.25, now + 0.2);
+                    gain.gain.setValueAtTime(0.15, now);
+                    gain.gain.exponentialRampToValueAtTime(0.01, now + 0.4);
+                    osc.start(now);
+                    osc.stop(now + 0.4);
+                }
+            } catch (e) {}
+        }
+
+        // 키 입력 상태
+        const keys = { w: false, a: false, s: false, d: false, shift: false };
+
+        window.addEventListener('keydown', (e) => {
+            const k = e.key.toLowerCase();
+            if (k === 'w' || e.key === 'ArrowUp') keys.w = true;
+            if (k === 'a' || e.key === 'ArrowLeft') keys.a = true;
+            if (k === 's' || e.key === 'ArrowDown') keys.s = true;
+            if (k === 'd' || e.key === 'ArrowRight') keys.d = true;
+            if (e.key === 'Shift') keys.shift = true;
+            if (e.code === 'Space' || e.key === 'Control') {
+                e.preventDefault();
+                triggerBoost();
+            }
+            if (k === 'r') alignKartToTrack();
+        });
+
+        window.addEventListener('keyup', (e) => {
+            const k = e.key.toLowerCase();
+            if (k === 'w' || e.key === 'ArrowUp') keys.w = false;
+            if (k === 'a' || e.key === 'ArrowLeft') keys.a = false;
+            if (k === 's' || e.key === 'ArrowDown') keys.s = false;
+            if (k === 'd' || e.key === 'ArrowRight') keys.d = false;
+            if (e.key === 'Shift') keys.shift = false;
+        });
+
+        // 터치 버튼 바인딩
+        function bindTouchBtn(id, keyName, isAction = false) {
+            const btn = document.getElementById(id);
+            const start = (e) => {
+                e.preventDefault();
+                if (isAction) triggerBoost();
+                else keys[keyName] = true;
+            };
+            const end = (e) => {
+                e.preventDefault();
+                if (!isAction) keys[keyName] = false;
+            };
+            btn.addEventListener('mousedown', start);
+            btn.addEventListener('mouseup', end);
+            btn.addEventListener('mouseleave', end);
+            btn.addEventListener('touchstart', start);
+            btn.addEventListener('touchend', end);
+        }
+        bindTouchBtn('btnLeft', 'a');
+        bindTouchBtn('btnRight', 'd');
+        bindTouchBtn('btnGas', 'w');
+        bindTouchBtn('btnDrift', 'shift');
+        bindTouchBtn('btnBoost', null, true);
+
+        // ==========================================
+        // 1. Three.js 3D 씬 및 트랙(가드레일 포함) 구축
+        // ==========================================
+        const scene = new THREE.Scene();
+        scene.background = new THREE.Color(0x38bdf8);
+        scene.fog = new THREE.FogExp2(0x38bdf8, 0.0012);
+
+        // 부드러운 폐곡선(Closed Loop) 트랙 생성 - 헤어핀 및 S자 코너가 추가된 테크니컬 코스
+        const rawPoints = [
+            new THREE.Vector3(0, 0, 0),
+            new THREE.Vector3(0, 0, -450),
+            new THREE.Vector3(200, 0, -780),
+            new THREE.Vector3(580, 0, -780),
+            new THREE.Vector3(650, 0, -480),
+            new THREE.Vector3(380, 0, -350),   // 안쪽 헤어핀 코너
+            new THREE.Vector3(380, 0, -120),
+            new THREE.Vector3(820, 0, -150),   // 급우회전 구간
+            new THREE.Vector3(1050, 0, 120),
+            new THREE.Vector3(720, 0, 320),    // S자 와인딩 구간
+            new THREE.Vector3(920, 0, 580),
+            new THREE.Vector3(650, 0, 820),
+            new THREE.Vector3(320, 0, 620),    // 시케인(S자) 코너
+            new THREE.Vector3(120, 0, 780),
+            new THREE.Vector3(-180, 0, 520),
+            new THREE.Vector3(-80, 0, 260)
+        ];
+        const trackCurve = new THREE.CatmullRomCurve3(rawPoints, true, 'catmullrom', 0.5);
+        const TRACK_HALF_WIDTH = 28;
+        const SEGMENTS = 650; // 트랙 길이에 맞춰 분할 정밀도 상향
+
+        // 충돌 판정 및 미니맵용 트랙 중심점 샘플 배열
+        const trackSamples = [];
+        for (let i = 0; i < SEGMENTS; i++) {
+            const t = i / SEGMENTS;
+            const pt = trackCurve.getPointAt(t);
+            const tangent = trackCurve.getTangentAt(t).normalize();
+            const normal = new THREE.Vector3(-tangent.z, 0, tangent.x).normalize();
+            trackSamples.push({ pt, tangent, normal, t });
+        }
+
+        // 미니맵 자동 스케일링 계산
+        let minTrackX = Infinity, maxTrackX = -Infinity, minTrackZ = Infinity, maxTrackZ = -Infinity;
+        trackSamples.forEach(s => {
+            if (s.pt.x < minTrackX) minTrackX = s.pt.x;
+            if (s.pt.x > maxTrackX) maxTrackX = s.pt.x;
+            if (s.pt.z < minTrackZ) minTrackZ = s.pt.z;
+            if (s.pt.z > maxTrackZ) maxTrackZ = s.pt.z;
+        });
+        const mapScale = Math.min(
+            (minimapCanvas.width - 24) / (maxTrackX - minTrackX),
+            (minimapCanvas.height - 24) / (maxTrackZ - minTrackZ)
+        );
+        const mapOffsetX = (minimapCanvas.width - (maxTrackX - minTrackX) * mapScale) / 2 - minTrackX * mapScale;
+        const mapOffsetZ = (minimapCanvas.height - (maxTrackZ - minTrackZ) * mapScale) / 2 - minTrackZ * mapScale;
+
+        // 3D 트랙 메시 생성
+        function build3DTrack() {
+            const roadVertices = [];
+            const roadIndices = [];
+            const lineVertices = [];
+            const lineIndices = [];
+            const wallHeight = 3.2;
+
+            for (let i = 0; i <= SEGMENTS; i++) {
+                const sample = trackSamples[i % SEGMENTS];
+                const { pt, normal } = sample;
+
+                const leftPt = pt.clone().addScaledVector(normal, -TRACK_HALF_WIDTH);
+                const rightPt = pt.clone().addScaledVector(normal, TRACK_HALF_WIDTH);
+                roadVertices.push(leftPt.x, 0.05, leftPt.z);
+                roadVertices.push(rightPt.x, 0.05, rightPt.z);
+
+                const lineL = pt.clone().addScaledVector(normal, -0.6);
+                const lineR = pt.clone().addScaledVector(normal, 0.6);
+                lineVertices.push(lineL.x, 0.08, lineL.z);
+                lineVertices.push(lineR.x, 0.08, lineR.z);
+
+                if (i < SEGMENTS) {
+                    const base = i * 2;
+                    roadIndices.push(base, base + 1, base + 2);
+                    roadIndices.push(base + 1, base + 3, base + 2);
+
+                    if (i % 4 < 2) {
+                        lineIndices.push(base, base + 1, base + 2);
+                        lineIndices.push(base + 1, base + 3, base + 2);
+                    }
+
+                    const nextSample = trackSamples[(i + 1) % SEGMENTS];
+                    const segLen = pt.distanceTo(nextSample.pt) + 0.4;
+                    const angle = Math.atan2(sample.tangent.x, sample.tangent.z);
+                    const isRed = i % 2 === 0;
+                    const wallMat = new THREE.MeshLambertMaterial({ color: isRed ? 0xef4444 : 0xf8fafc });
+
+                    const leftWallPos = pt.clone().lerp(nextSample.pt, 0.5).addScaledVector(normal, -(TRACK_HALF_WIDTH + 1));
+                    const leftWall = new THREE.Mesh(new THREE.BoxGeometry(2, wallHeight, segLen), wallMat);
+                    leftWall.position.set(leftWallPos.x, wallHeight / 2, leftWallPos.z);
+                    leftWall.rotation.y = angle;
+                    scene.add(leftWall);
+
+                    const rightWallPos = pt.clone().lerp(nextSample.pt, 0.5).addScaledVector(normal, (TRACK_HALF_WIDTH + 1));
+                    const rightWall = new THREE.Mesh(new THREE.BoxGeometry(2, wallHeight, segLen), wallMat);
+                    rightWall.position.set(rightWallPos.x, wallHeight / 2, rightWallPos.z);
+                    rightWall.rotation.y = angle;
+                    scene.add(rightWall);
+                }
+            }
+
+            const roadGeo = new THREE.BufferGeometry();
+            roadGeo.setAttribute('position', new THREE.Float32BufferAttribute(roadVertices, 3));
+            roadGeo.setIndex(roadIndices);
+            roadGeo.computeVertexNormals();
+            scene.add(new THREE.Mesh(roadGeo, new THREE.MeshLambertMaterial({ color: 0x334155, side: THREE.DoubleSide })));
+
+            const lineGeo = new THREE.BufferGeometry();
+            lineGeo.setAttribute('position', new THREE.Float32BufferAttribute(lineVertices, 3));
+            lineGeo.setIndex(lineIndices);
+            lineGeo.computeVertexNormals();
+            scene.add(new THREE.Mesh(lineGeo, new THREE.MeshBasicMaterial({ color: 0xffffff, side: THREE.DoubleSide })));
+
+            // 출발선 / 결승선 아치 게이트
+            const startSample = trackSamples[0];
+            const startAngle = Math.atan2(startSample.tangent.x, startSample.tangent.z);
+            const archGroup = new THREE.Group();
+            archGroup.position.copy(startSample.pt);
+            archGroup.rotation.y = startAngle;
+
+            const pillarMat = new THREE.MeshLambertMaterial({ color: 0x1d4ed8 });
+            const pLeft = new THREE.Mesh(new THREE.BoxGeometry(3, 18, 3), pillarMat);
+            pLeft.position.set(-TRACK_HALF_WIDTH, 9, 0);
+            const pRight = new THREE.Mesh(new THREE.BoxGeometry(3, 18, 3), pillarMat);
+            pRight.position.set(TRACK_HALF_WIDTH, 9, 0);
+            
+            const banner = new THREE.Mesh(new THREE.BoxGeometry(TRACK_HALF_WIDTH * 2 + 4, 4, 2), new THREE.MeshLambertMaterial({ color: 0xfacc15 }));
+            banner.position.set(0, 17, 0);
+
+            const finishLine = new THREE.Mesh(new THREE.PlaneGeometry(TRACK_HALF_WIDTH * 2, 6), new THREE.MeshBasicMaterial({ color: 0xffffff }));
+            finishLine.rotation.x = -Math.PI / 2;
+            finishLine.position.y = 0.1;
+
+            archGroup.add(pLeft, pRight, banner, finishLine);
+            scene.add(archGroup);
+        }
+        build3DTrack();
+
+        // 바닥 부스터 패드 배치 (긴 직선 및 코너 탈출 구간)
+        const boostPadTs = [0.08, 0.28, 0.48, 0.68, 0.88];
+        const boostPadPositions = [];
+        boostPadTs.forEach(t => {
+            const pt = trackCurve.getPointAt(t);
+            const tangent = trackCurve.getTangentAt(t);
+            const pad = new THREE.Mesh(
+                new THREE.PlaneGeometry(14, 18),
+                new THREE.MeshBasicMaterial({ color: 0x0ea5e9, side: THREE.DoubleSide })
+            );
+            pad.rotation.x = -Math.PI / 2;
+            pad.rotation.z = -Math.atan2(tangent.x, tangent.z);
+            pad.position.set(pt.x, 0.12, pt.z);
+            scene.add(pad);
+            boostPadPositions.push(pt);
+        });
+
+        // 주변 풍경 장식
+        function buildScenery() {
+            const trunkMat = new THREE.MeshLambertMaterial({ color: 0x78350f });
+            const leafMat = new THREE.MeshLambertMaterial({ color: 0x15803d });
+
+            for (let i = 0; i < 180; i++) {
+                const x = (Math.random() - 0.5) * 2400;
+                const z = (Math.random() - 0.5) * 2400;
+                const pos = new THREE.Vector3(x, 0, z);
+
+                let tooClose = false;
+                for (let s = 0; s < trackSamples.length; s += 4) {
+                    if (pos.distanceTo(trackSamples[s].pt) < TRACK_HALF_WIDTH + 18) {
+                        tooClose = true;
+                        break;
+                    }
+                }
+                if (tooClose) continue;
+
+                const tree = new THREE.Group();
+                const trunk = new THREE.Mesh(new THREE.CylinderGeometry(1.5, 2, 10, 6), trunkMat);
+                trunk.position.y = 5;
+                const leaves = new THREE.Mesh(new THREE.ConeGeometry(8, 20, 7), leafMat);
+                leaves.position.y = 18;
+                tree.add(trunk, leaves);
+                tree.position.set(x, 0, z);
+                scene.add(tree);
+            }
+        }
+        buildScenery();
+
+        // 1인칭 시점 카트 보닛 메시
+        const kartHoodGroup = new THREE.Group();
+        const hoodBody = new THREE.Mesh(
+            new THREE.BoxGeometry(2.2, 0.4, 2.5),
+            new THREE.MeshLambertMaterial({ color: 0xf8fafc })
+        );
+        hoodBody.position.set(0, -1.1, -2.2);
+        const hoodStripe = new THREE.Mesh(
+            new THREE.BoxGeometry(0.8, 0.42, 2.52),
+            new THREE.MeshLambertMaterial({ color: 0x2563eb })
+        );
+        hoodStripe.position.set(0, -1.1, -2.2);
+        const bumper = new THREE.Mesh(
+            new THREE.BoxGeometry(2.6, 0.35, 0.5),
+            new THREE.MeshLambertMaterial({ color: 0x1e293b })
+        );
+        bumper.position.set(0, -1.15, -3.4);
+        kartHoodGroup.add(hoodBody, hoodStripe, bumper);
+        camera.add(kartHoodGroup);
+        scene.add(camera);
+
+        // ==========================================
+        // 2. 게임 상태 및 물리 엔진
+        // ==========================================
+        let gameState = 'MENU';
+        let startTime = 0;
+        let elapsedTime = 0;
+        let bestTime = null;
+        let currentLap = 1;
+        const TOTAL_LAPS = 3;
+        let passedHalfway = false;
+
+        const kart = {
+            pos: new THREE.Vector3(),
+            vel: new THREE.Vector3(),
+            yaw: 0,
+            speed: 0,
+            maxSpeed: 1.75,      // 최고 속도 하향 조정 (2.6 -> 1.75)
+            accel: 0.036,        // 가속도 하향 조정 (0.055 -> 0.036)
+            friction: 0.968,
+            turnSpeed: 0.022,    // 좌우 회전 각속도 하향 조정 (0.036 -> 0.022)
+            steerVisual: 0,
+            isDrifting: false,
+            driftGauge: 0,
+            boostCount: 1,
+            boostTimer: 0,
+            closestSampleIdx: 0
+        };
+
+        function findClosestTrackSample(pos) {
+            let minDist = Infinity;
+            let bestIdx = kart.closestSampleIdx;
+            for (let i = 0; i < trackSamples.length; i++) {
+                const d = pos.distanceToSquared(trackSamples[i].pt);
+                if (d < minDist) {
+                    minDist = d;
+                    bestIdx = i;
+                }
+            }
+            kart.closestSampleIdx = bestIdx;
+            return trackSamples[bestIdx];
+        }
+
+        function initGame() {
+            const startSample = trackSamples[0];
+            kart.pos.copy(startSample.pt);
+            kart.vel.set(0, 0, 0);
+            kart.yaw = Math.atan2(-startSample.tangent.x, -startSample.tangent.z);
+            kart.speed = 0;
+            kart.steerVisual = 0;
+            kart.isDrifting = false;
+            kart.driftGauge = 0;
+            kart.boostCount = 1;
+            kart.boostTimer = 0;
+            kart.closestSampleIdx = 0;
+
+            currentLap = 1;
+            passedHalfway = false;
+            startTime = performance.now();
+            elapsedTime = 0;
+            gameState = 'PLAYING';
+
+            overlayModal.classList.add('hidden');
+            updateHUD();
+        }
+
+        function triggerBoost() {
+            if (gameState !== 'PLAYING') return;
+            if (kart.boostCount > 0 && kart.boostTimer <= 0) {
+                kart.boostCount--;
+                kart.boostTimer = 110;
+                playSound('boost');
+            }
+        }
+
+        function alignKartToTrack() {
+            if (gameState !== 'PLAYING') return;
+            const sample = findClosestTrackSample(kart.pos);
+            kart.pos.copy(sample.pt);
+            kart.vel.set(0, 0, 0);
+            kart.speed = 0;
+            kart.yaw = Math.atan2(-sample.tangent.x, -sample.tangent.z);
+        }
+
+        function updatePhysics() {
+            if (gameState !== 'PLAYING') return;
+
+            elapsedTime = performance.now() - startTime;
+            const isBoosting = kart.boostTimer > 0;
+            if (isBoosting) {
+                kart.boostTimer--;
+                speedOverlay.classList.add('speed-lines');
+                camera.fov = THREE.MathUtils.lerp(camera.fov, 88, 0.1);
+            } else {
+                speedOverlay.classList.remove('speed-lines');
+                camera.fov = THREE.MathUtils.lerp(camera.fov, 72, 0.1);
+            }
+            camera.updateProjectionMatrix();
+
+            const currentMaxSpeed = isBoosting ? 2.65 : kart.maxSpeed; // 부스터 속도도 비율에 맞춰 하향
+            const currentAccel = isBoosting ? 0.08 : kart.accel;
+
+            if (keys.w || isBoosting) {
+                kart.speed += currentAccel;
+            } else if (keys.s) {
+                kart.speed -= kart.accel * 0.85;
+            } else {
+                kart.speed *= kart.friction;
+            }
+
+            if (kart.speed > currentMaxSpeed) {
+                kart.speed = kart.speed * 0.94 + currentMaxSpeed * 0.06;
+            }
+            if (kart.speed < -1.0) kart.speed = -1.0;
+            if (Math.abs(kart.speed) < 0.01 && !keys.w && !keys.s) kart.speed = 0;
+
+            const isTurning = keys.a || keys.d;
+            kart.isDrifting = keys.shift && isTurning && Math.abs(kart.speed) > 1.2;
+            // 1인칭 핸들 회전 시각 효과
+            let targetSteer = 0;
+            if (keys.a) targetSteer = -32;
+            if (keys.d) targetSteer = 32;
+            kart.steerVisual = THREE.MathUtils.lerp(kart.steerVisual, targetSteer, 0.18);
+            steeringWheel.style.transform = `translateY(${window.innerWidth < 640 ? '48px' : '56px'}) rotate(${kart.steerVisual}deg)`;
+
+            if (Math.abs(kart.speed) > 0.05) {
+                const dir = kart.speed > 0 ? 1 : -1;
+                const turnMult = kart.isDrifting ? 1.35 : 1.0; // 드리프트 시 회전 배율도 부드럽게 조정
+                if (keys.a) kart.yaw += kart.turnSpeed * turnMult * dir;
+                if (keys.d) kart.yaw -= kart.turnSpeed * turnMult * dir;
+            }
+
+            const forwardX = -Math.sin(kart.yaw);
+            const forwardZ = -Math.cos(kart.yaw);
+            const targetVx = forwardX * kart.speed;
+            const targetVz = forwardZ * kart.speed;
+
+            const grip = kart.isDrifting ? 0.07 : 0.24;
+            kart.vel.x += (targetVx - kart.vel.x) * grip;
+            kart.vel.z += (targetVz - kart.vel.z) * grip;
+
+            kart.pos.x += kart.vel.x;
+            kart.pos.z += kart.vel.z;
+
+            // 트랙 이탈 방지 (가드레일 충돌 및 강제 클램핑)
+            const sample = findClosestTrackSample(kart.pos);
+            const toKart = new THREE.Vector3().subVectors(kart.pos, sample.pt);
+            const lateralDist = toKart.dot(sample.normal);
+            const maxAllowedOffset = TRACK_HALF_WIDTH - 2.2;
+
+            if (Math.abs(lateralDist) > maxAllowedOffset) {
+                const clampedOffset = Math.sign(lateralDist) * maxAllowedOffset;
+                kart.pos.copy(sample.pt).addScaledVector(sample.normal, clampedOffset);
+
+                const normalSpeed = kart.vel.dot(sample.normal);
+                if (Math.sign(normalSpeed) === Math.sign(lateralDist)) {
+                    kart.vel.addScaledVector(sample.normal, -normalSpeed * 1.35);
+                    kart.speed *= 0.88;
+                    if (Math.abs(normalSpeed) > 0.4) playSound('bump');
+                }
+            }
+
+            // 드리프트 게이지 충전
+            if (kart.isDrifting) {
+                kart.driftGauge += 0.9;
+                if (kart.driftGauge >= 100) {
+                    if (kart.boostCount < 2) {
+                        kart.boostCount++;
+                        kart.driftGauge = 0;
+                        playSound('item');
+                    } else {
+                        kart.driftGauge = 100;
+                    }
+                }
+            } else if (kart.driftGauge > 0 && kart.driftGauge < 100) {
+                kart.driftGauge = Math.max(0, kart.driftGauge - 0.35);
+            }
+
+            // 바닥 부스터 패드 체크
+            boostPadPositions.forEach(padPos => {
+                if (kart.pos.distanceTo(padPos) < 13) {
+                    if (kart.boostTimer < 60) {
+                        kart.boostTimer = 75;
+                        playSound('boost');
+                    }
+                }
+            });
+
+            // 랩 완주 판정
+            if (sample.t > 0.4 && sample.t < 0.6) {
+                passedHalfway = true;
+            }
+            if (passedHalfway && (sample.t < 0.05 || sample.t > 0.95)) {
+                passedHalfway = false;
+                if (currentLap < TOTAL_LAPS) {
+                    currentLap++;
+                    playSound('lap');
+                } else {
+                    finishRace();
+                }
+            }
+
+            // 1인칭 카메라 업데이트
+            const shakeY = Math.abs(kart.speed) > 0.2 ? Math.sin(performance.now() * 0.04) * 0.04 : 0;
+            const driftTilt = kart.isDrifting ? (kart.steerVisual * 0.0018) : 0;
+
+            camera.position.set(kart.pos.x, 2.3 + shakeY, kart.pos.z);
+            camera.rotation.order = 'YXZ';
+            camera.rotation.y = kart.yaw;
+            camera.rotation.z = -driftTilt;
+
+            updateHUD();
+            renderMinimap();
+        }
+
+        function finishRace() {
+            gameState = 'FINISHED';
+            speedOverlay.classList.remove('speed-lines');
+            playSound('lap');
+
+            if (!bestTime || elapsedTime < bestTime) {
+                bestTime = elapsedTime;
+                bestTimeDisplay.textContent = `최고: ${formatTime(bestTime)}`;
+                bestTimeDisplay.classList.remove('hidden');
+            }
+
+            modalTitle.textContent = "1인칭 완주 성공! 🏆";
+            modalDesc.textContent = "트랙 이탈 없이 완벽한 코너링을 보여주셨습니다!";
+            controlsGuide.classList.add('hidden');
+            resultBox.classList.remove('hidden');
+            finalTimeText.textContent = formatTime(elapsedTime);
+            startBtn.textContent = "다시 달리기";
+            overlayModal.classList.remove('hidden');
+        }
+
+        function formatTime(ms) {
+            const totalSec = Math.floor(ms / 1000);
+            const mins = String(Math.floor(totalSec / 60)).padStart(2, '0');
+            const secs = String(totalSec % 60).padStart(2, '0');
+            const centis = String(Math.floor((ms % 1000) / 10)).padStart(2, '0');
+            return `${mins}:${secs}.${centis}`;
+        }
+
+        function updateHUD() {
+            lapDisplay.textContent = `${currentLap} / ${TOTAL_LAPS}`;
+            timeDisplay.textContent = formatTime(elapsedTime);
+            speedDisplay.textContent = Math.round(kart.vel.length() * 95);
+            driftGaugeBar.style.width = `${kart.driftGauge}%`;
+
+            const activeClass = "w-10 h-6 rounded bg-gradient-to-r from-red-500 to-orange-500 border border-yellow-300 flex items-center justify-center text-[10px] font-extrabold text-white boost-glow";
+            const inactiveClass = "w-10 h-6 rounded bg-slate-800 border border-slate-600 flex items-center justify-center text-[10px] font-bold text-slate-500";
+
+            boostSlot1.className = kart.boostCount >= 1 ? activeClass : inactiveClass;
+            boostSlot2.className = kart.boostCount >= 2 ? activeClass : inactiveClass;
+        }
+
+        function renderMinimap() {
+            miniCtx.clearRect(0, 0, minimapCanvas.width, minimapCanvas.height);
+
+            miniCtx.beginPath();
+            for (let i = 0; i < trackSamples.length; i += 4) {
+                const pt = trackSamples[i].pt;
+                const mx = pt.x * mapScale + mapOffsetX;
+                const my = pt.z * mapScale + mapOffsetZ;
+                if (i === 0) miniCtx.moveTo(mx, my);
+                else miniCtx.lineTo(mx, my);
+            }
+            miniCtx.closePath();
+            miniCtx.strokeStyle = '#64748b';
+            miniCtx.lineWidth = 6;
+            miniCtx.stroke();
+
+            const startPt = trackSamples[0].pt;
+            miniCtx.fillStyle = '#facc15';
+            miniCtx.fillRect(startPt.x * mapScale + mapOffsetX - 4, startPt.z * mapScale + mapOffsetZ - 2, 8, 4);
+
+            const kx = kart.pos.x * mapScale + mapOffsetX;
+            const kz = kart.pos.z * mapScale + mapOffsetZ;
+            miniCtx.fillStyle = '#38bdf8';
+            miniCtx.beginPath();
+            miniCtx.arc(kx, kz, 4.5, 0, Math.PI * 2);
+            miniCtx.fill();
+            miniCtx.strokeStyle = '#ffffff';
+            miniCtx.lineWidth = 1.5;
+            miniCtx.stroke();
+        }
+
+        window.addEventListener('resize', () => {
+            camera.aspect = container.clientWidth / container.clientHeight;
+            camera.updateProjectionMatrix();
+            renderer.setSize(container.clientWidth, container.clientHeight);
+        });
+
+        function animate() {
+            updatePhysics();
+            renderer.render(scene, camera);
+            requestAnimationFrame(animate);
+        }
+
+        startBtn.addEventListener('click', initGame);
+        resetPosBtn.addEventListener('click', alignKartToTrack);
+
+        window.onload = function() {
+            const startSample = trackSamples[0];
+            camera.position.set(startSample.pt.x, 3.5, startSample.pt.z);
+            camera.rotation.y = Math.atan2(-startSample.tangent.x, -startSample.tangent.z);
+            renderMinimap();
+            animate();
+        };
+    </script>
+</body>
+</html>
